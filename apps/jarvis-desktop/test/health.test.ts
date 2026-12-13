@@ -117,3 +117,19 @@ describe("santé : iPhone (Health Auto Export) sur plusieurs envois", () => {
     expect(s.find((x) => x.type === "etages")?.valeur).toBe(6);
   });
 });
+
+describe("code d'accès (jeton)", () => {
+  const code = "a1b2c3d4e5f60718293a";
+  it("accepte le bon code malgré la majuscule, les espaces ou « Bearer » ajoutés par le téléphone", async () => {
+    const { jetonValide } = await import("../src/main/health.js");
+    for (const recu of [code, "A1b2c3d4e5f60718293a", ` ${code} `, `Bearer ${code}`, `“${code}”`, [code]]) expect(jetonValide(recu, code)).toBe(true);
+  });
+  it("refuse un mauvais code, un code vide ou absent", async () => {
+    const { jetonValide } = await import("../src/main/health.js");
+    for (const recu of ["a1b2c3d4e5f60718293b", "", undefined, null, code.slice(1)]) expect(jetonValide(recu, code)).toBe(false);
+  });
+  it("sans code configuré, tout passe", async () => {
+    const { jetonValide } = await import("../src/main/health.js");
+    expect(jetonValide(undefined, "")).toBe(true);
+  });
+});

@@ -1,4 +1,5 @@
 import { createServer, type Server } from "node:http";
+import { timingSafeEqual } from "node:crypto";
 import { JsonStore } from "@muscu/jarvis/src/store.js";
 
 /**
@@ -225,6 +226,20 @@ export class HealthStore {
   }
 }
 
+/**
+ * Le code reçu correspond-il ? Le clavier du téléphone met souvent une majuscule au début de ce qu'on
+ * tape ou colle, ou ajoute un espace : le code est en hexadécimal, donc on ignore casse, espaces et guillemets.
+ */
+export function jetonValide(recu: string | string[] | null | undefined, attendu: string): boolean {
+  if (!attendu) return true;
+  const brut = Array.isArray(recu) ? recu[0] : recu;
+  if (!brut) return false;
+  const net = (s: string) => s.replace(/^\s*bearer\s+/i, "").replace(/[\s"'“”‘’]/g, "").toLowerCase();
+  const a = Buffer.from(net(brut));
+  const b = Buffer.from(net(attendu));
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 /** Petit serveur qui reçoit les données du téléphone (POST /sante, protégé par jeton). */
 export class HealthServer {
   private server: Server | undefined;
@@ -240,7 +255,7 @@ export class HealthServer {
       const server = createServer((req, res) => {
         const url = new URL(req.url ?? "/", "http://x");
         const token = req.headers["x-jeton"] ?? req.headers["authorization"]?.toString().replace(/^Bearer\s+/i, "") ?? url.searchParams.get("jeton");
-        if (this.options.token && token !== this.options.token) return void res.writeHead(401).end("jeton invalide");
+        if (!jetonValide(token, this.options.token)) return void res.writeHead(401).end("jeton invalide");
         if (req.method !== "POST") return void res.writeHead(200, { "content-type": "text/plain" }).end("Jarvis santé : prêt (POST JSON sur /sante).");
         let body = "";
         let tooBig = false;
