@@ -47,9 +47,10 @@ export function renderJournal(root: HTMLElement): void {
   center.append(list.root);
   const accords = panel("Demandes d'accord", "", { icon: ICONS.bell, accent: "red", link: false });
   const idees = panel("Idées d'amélioration", "", { icon: ICONS.pulse, accent: "gold", link: false });
+  const manquesP = panel("Ce que je ne sais pas encore faire", "", { icon: ICONS.note, accent: "violet", link: false });
   const summary = panel("En bref", "", { icon: ICONS.health, accent: "green" });
   const errors = panel("Erreurs récentes", "grow", { icon: ICONS.bell, accent: "red" });
-  right.append(accords.root, idees.root, summary.root, errors.root);
+  right.append(accords.root, idees.root, manquesP.root, summary.root, errors.root);
   root.append(page);
 
   let data: JournalData | undefined;
@@ -100,6 +101,28 @@ export function renderJournal(root: HTMLElement): void {
     };
   };
 
+  interface Manque { id: string; demande: string; manque: string; etat: "nouveau" | "transmis" | "fait" | "ignore"; fois: number }
+  interface ManquesData { manques: Manque[]; cahier: string }
+  const ETAT: Record<string, string> = { nouveau: "nouveau", transmis: "transmis", fait: "fait" };
+  const drawManques = (r: ManquesData) => {
+    manquesP.body.innerHTML = `<p class="lead">Quand tu me demandes quelque chose que je ne peux pas faire, je le note ici avec ce qu'il faudrait. Je ne modifie jamais mon propre code : tu transmets le cahier des charges, et la fonction est développée et publiée.</p>
+      ${r.manques.length ? r.manques.map((m) => `<div class="memory-note" data-mq="${esc(m.id)}"><p><b>${esc(m.demande)}</b>${m.fois > 1 ? ` <small>(×${m.fois})</small>` : ""}<br>${esc(m.manque)}<br><small>${esc(ETAT[m.etat] ?? m.etat)}</small></p><div class="memory-meta">${m.etat !== "fait" ? `<button class="health-button small" data-e="fait">C'est fait</button>` : ""}<button class="health-button small" data-e="ignore">Ignorer</button></div></div>`).join("") : '<div class="empty">Rien pour l\'instant : tout ce que tu as demandé, je savais le faire.</div>'}
+      ${r.cahier ? `<div class="memory-meta"><button class="health-button small" data-copie>Copier le cahier des charges</button></div>` : ""}`;
+    manquesP.body.querySelectorAll<HTMLElement>("[data-mq]").forEach((n) => {
+      n.querySelectorAll<HTMLButtonElement>("[data-e]").forEach((b) => (b.onclick = async () => drawManques(await api.invoke<ManquesData>("manques:etat", { id: n.dataset.mq, etat: b.dataset.e }))));
+    });
+    manquesP.body.querySelector<HTMLButtonElement>("[data-copie]")?.addEventListener("click", async (ev) => {
+      const b = ev.target as HTMLButtonElement;
+      try {
+        await navigator.clipboard.writeText(r.cahier);
+        b.textContent = "Copié ! Colle-le dans ta conversation de développement.";
+        drawManques(await api.invoke<ManquesData>("manques:transmis"));
+      } catch {
+        b.textContent = "Copie impossible : sélectionne le texte à la main.";
+      }
+    });
+  };
+
   interface Accord { id: string; outil: string; resume: string; origine: string; expireLe: string }
   const drawAccords = async () => {
     try {
@@ -119,6 +142,7 @@ export function renderJournal(root: HTMLElement): void {
 
   const load = async (day?: string) => {
     void api.invoke<IdeesData>("ameliorations:lire").then(drawIdees);
+    void api.invoke<ManquesData>("manques:lire").then(drawManques);
     data = await api.invoke<JournalData>("journal:lire", day);
     draw();
   };

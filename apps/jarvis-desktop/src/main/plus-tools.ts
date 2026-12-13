@@ -101,6 +101,8 @@ export interface PlusHost {
   voiture: () => Promise<string>;
   /** Compagnon de jeu : le jeu détecté et les notes de progression. */
   jeu: { phrase: () => string; note: (texte: string) => string };
+  /** Ce que Jarvis ne sait pas encore faire (liste d'idées pour le développement). */
+  manque: (demande: string, manque: string) => string;
   showImage: (titre: string, file: string, page?: PageId) => Promise<void>;
 }
 
@@ -380,6 +382,7 @@ export function plusTools(h: PlusHost) {
     sdkTool("cout_claude", "Consommation de Claude par Jarvis : appels et coût du jour et du mois, ce qui consomme le plus (surveillance d\u2019écran, briefings, mails…), plafond du jour.", {}, safe(async () => text(h.cout())), RO),
     sdkTool("jeu_en_cours", "Le jeu vidéo que Alex joue en ce moment (détecté tout seul : Call of Duty, EA FC, GTA, Flight Simulator, aventure, course…), son genre, le temps de jeu, et ses notes de progression. À utiliser pour « à quoi je joue ? », « où j\u2019en étais ? » ou avant de conseiller sur un jeu.", {}, safe(async () => text(h.jeu.phrase())), RO),
     sdkTool("jeu_note", "Retient où Alex en est dans le jeu en cours (quête, objectif, réglage qui marche, code d\u2019un coffre…), pour le lui rappeler à la prochaine partie. Une note courte.", { texte: z.string().min(2).max(500) }, safe(async ({ texte }) => text(h.jeu.note(texte)))),
+    sdkTool("fonction_manquante", "À appeler quand Alex te demande quelque chose que tu ne peux PAS faire parce qu\u2019il manque une fonction, un outil ou un accès (pas pour un refus de sécurité, ni une erreur passagère). Note la demande et ce qu\u2019il faudrait pour la réaliser ; elle ira dans sa liste d\u2019idées (page Journal) pour être développée. Dis-lui ensuite en une phrase que c\u2019est noté.", { demande: z.string().min(3).max(300), manque: z.string().min(3).max(500) }, safe(async ({ demande, manque }) => text(h.manque(demande, manque)))),
     sdkTool("voiture_suivi", "Où est la voiture d\u2019Alex et son état, via son traceur GPS OBD (serveur Traccar) : position/adresse, si elle roule ou est à l\u2019arrêt, tension de la batterie, kilométrage. Pour une voiture ancienne sans services connectés (ex. Peugeot 107).", {}, safe(async () => text(await h.voiture())), RO),
     sdkTool("briefing_lister", "Liste les briefings programmés.", {}, safe(async () => text(h.briefings.lister())), RO),
     sdkTool("briefing_supprimer", "Supprime un briefing programmé (par son identifiant, visible dans briefing_lister).", { id: z.string() }, safe(async ({ id }) => text(h.briefings.supprimer(id) ? "Briefing supprimé." : "Briefing introuvable."))),

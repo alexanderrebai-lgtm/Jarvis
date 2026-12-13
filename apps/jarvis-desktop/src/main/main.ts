@@ -27,6 +27,7 @@ import { Budget } from "./budget.js";
 import { jarvisMcpServer, ScreenMap, type DesktopHost, type ScreenShot } from "./desktop-tools.js";
 import { runChecks, sayDiagnostic } from "./diagnostic.js";
 import { Microcontrollers } from "./electronics.js";
+import { ManquesStore, cahierDesCharges, phraseManque, type EtatManque } from "./manques.js";
 import { CompagnonStore, JeuxDetecteur, estGenre, listeDepuisFichier, parsePerso, phraseJeu, profil as profilJeu, PROFILS, promptCoach, dureeLisible, type Genre, type JeuDetecte } from "./compagnon.js";
 import { Garage } from "./garage.js";
 import { Journal } from "./journal.js";
@@ -2174,6 +2175,16 @@ function startConnectorGuard(): void {
 ipcMain.handle("memoire:lire", () => ({ faits: [...notes.memories()].reverse(), notes: notes.list(100), rappels: recall?.recents(8) ?? [] }));
 ipcMain.handle("rappel:retour", (_event, payload: { cle: string; avis: "utile" | "inutile" }) => (recall?.retour(payload.cle, payload.avis) ?? false) && { rappels: recall?.recents(8) ?? [] });
 const capaciteListe = () => capacites({ env, briefings: briefingStore.list().length, connecteurs: connectors.list().length, documentsBibliotheque: library.documents().length, motEveilActif: !!wakeEngine, connecteurNoms: connectors.list().map((x) => x.nom) });
+const manques = new ManquesStore(config.dataDir);
+ipcMain.handle("manques:lire", () => ({ manques: manques.liste(), cahier: cahierDesCharges(manques.liste()) }));
+ipcMain.handle("manques:etat", (_event, p: { id: string; etat: EtatManque }) => {
+  if (["nouveau", "transmis", "fait", "ignore"].includes(p?.etat)) manques.setEtat(String(p.id), p.etat);
+  return { manques: manques.liste(), cahier: cahierDesCharges(manques.liste()) };
+});
+ipcMain.handle("manques:transmis", () => {
+  manques.marquerTransmis(manques.liste().map((m) => m.id));
+  return { manques: manques.liste(), cahier: cahierDesCharges(manques.liste()) };
+});
 ipcMain.handle("ameliorations:lire", () => ({ propositions: ameliorations.liste(), derniereRevue: ameliorations.derniereRevue() ?? null }));
 ipcMain.handle("ameliorations:decider", (_event, payload: { id: string; accepte: boolean }) => {
   const p = ameliorations.decider(payload.id, payload.accepte, notes);
@@ -2648,7 +2659,7 @@ const suivi = traccarUrl
       appareil: env("VOITURE_TRACCAR_APPAREIL"),
     })
   : undefined;
-connectPlusHost({ actions, applyDisposition, backups, budget, dispositions, findObd, garage, lab, launchResearch, launchRoutine, learning, library, literature, localAI, mask, micro, obd, ownerName, pages, papers, plusHostRef, privacy, procedures, routines, runDiagnostic, showPanel, spotify, spotifyHelpers, tasks, timers, updateTray, veille, versions, wake, workFolder, workspace, pcCare, briefings: briefingActions, sante: () => healthStore.phrase(), cout: () => phraseUsage(usage.summary(30), usagePlafond()), capacites: () => phraseCapacites(capaciteListe()), revue: async () => (await lancerRevue()).message, verifier: async () => phraseVerifications(await testerChezMoi()), ranger: async () => (await lancerRangement()).message, jeu: { phrase: phraseDuJeu, note: noterJeu }, voiture: () => (suivi ? suivi.phrase() : Promise.resolve("Le suivi de la voiture n'est pas configuré : va dans Réglages → Voiture (traceur GPS) pour relier ton serveur Traccar.")) });
+connectPlusHost({ actions, applyDisposition, backups, budget, dispositions, findObd, garage, lab, launchResearch, launchRoutine, learning, library, literature, localAI, mask, micro, obd, ownerName, pages, papers, plusHostRef, privacy, procedures, routines, runDiagnostic, showPanel, spotify, spotifyHelpers, tasks, timers, updateTray, veille, versions, wake, workFolder, workspace, pcCare, briefings: briefingActions, sante: () => healthStore.phrase(), cout: () => phraseUsage(usage.summary(30), usagePlafond()), capacites: () => phraseCapacites(capaciteListe()), revue: async () => (await lancerRevue()).message, verifier: async () => phraseVerifications(await testerChezMoi()), ranger: async () => (await lancerRangement()).message, jeu: { phrase: phraseDuJeu, note: noterJeu }, manque: (demande, manque) => phraseManque(manques.note(demande, manque)), voiture: () => (suivi ? suivi.phrase() : Promise.resolve("Le suivi de la voiture n'est pas configuré : va dans Réglages → Voiture (traceur GPS) pour relier ton serveur Traccar.")) });
 
 
 // ---------- Test de bout en bout (« Tester chez moi ») ----------
