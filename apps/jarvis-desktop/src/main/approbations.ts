@@ -17,7 +17,7 @@ export type ModeApprobation = "off" | "taches" | "tout";
 
 /** Outils à risque (nom sans le préfixe mcp__jarvis__). */
 export const SENSIBLES = new Set([
-  "Bash", "PowerShell", "pc_powershell", "pc_clavier", "pc_souris", "pc_fermer_programme",
+  "Bash", "PowerShell", "pc_powershell", "pc_clavier", "pc_souris", "pc_fermer_programme", "pc_mises_a_jour_installer",
   "fichier_corbeille", "sauvegarde_restaurer", "securite_surveillance",
   "routine_enregistrer", "procedure_enregistrer", "tache_lancer",
 ]);
