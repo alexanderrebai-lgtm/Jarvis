@@ -75,6 +75,8 @@ export interface MobileOptions {
   dossier: string;
   /** Appelle un canal de Jarvis (déjà filtré par la liste blanche). */
   invoke: (canal: string, payload: unknown) => Promise<unknown>;
+  /** Transcrit un enregistrement du micro du téléphone (octets audio, tout format) ; undefined si rien de compréhensible. */
+  transcrire?: (audio: Buffer) => Promise<string | undefined>;
   /** Pose une question au cerveau ; « maison » = questions seulement. */
   demander: (texte: string, niveau: Niveau) => Promise<string>;
   version?: string;
@@ -82,6 +84,8 @@ export interface MobileOptions {
 }
 
 const MAX_CORPS = 64_000;
+/** Un message vocal d'une minute pèse moins de 1 Mo ; on plafonne large. */
+const MAX_AUDIO = 8_000_000;
 const ESSAIS_MAX = 8;
 const FENETRE_MS = 60_000;
 
@@ -194,6 +198,34 @@ export class MobileServer {
       return this.json(res, 200, { ok: true, cle: this.options.push.cle() });
     }
 
+    if (req.method === "POST" && chemin === "/api/voix") {
+      if (!this.options.transcrire) return this.json(res, 501, { erreur: "La voix depuis le téléphone n'est pas disponible." });
+      if (!/^(audio|video)\//i.test(req.headers["content-type"] ?? "")) return this.json(res, 415, { erreur: "audio attendu" });
+      const origine = req.headers.origin;
+      if (origine) {
+        let memeHote = false;
+        try {
+          memeHote = new URL(origine).host === req.headers.host;
+        } catch {
+          // origine illisible : refusée
+        }
+        if (!memeHote) return this.json(res, 403, { erreur: "origine refusée" });
+      }
+      if (this.enCours) return this.json(res, 429, { erreur: "Une demande est déjà en cours." });
+      this.enCours = true;
+      try {
+        const audio = await this.lireOctets(req);
+        if (audio.length < 1500) return this.json(res, 422, { erreur: "Enregistrement trop court : touche le micro, parle, puis retouche-le." });
+        const texte = (await this.options.transcrire(audio))?.trim();
+        if (!texte) return this.json(res, 422, { erreur: "Je n'ai rien compris : parle plus près du micro et réessaie." });
+        return this.json(res, 200, { ok: true, transcription: texte, reponse: await this.options.demander(texte.slice(0, 4000), niveau) });
+      } catch (error) {
+        return this.json(res, error instanceof Error && error.message === "trop gros" ? 413 : 500, { erreur: error instanceof Error && error.message === "trop gros" ? "Enregistrement trop long (une minute maximum)." : error instanceof Error ? error.message : String(error) });
+      } finally {
+        this.enCours = false;
+      }
+    }
+
     if (req.method === "POST" && ["/api/invoke", "/api/demander", "/api/push/abonner", "/api/push/desabonner"].includes(chemin)) {
       // Protection contre les requêtes venues d'un autre site : JSON obligatoire, origine = ce serveur.
       if (!/^application\/json/i.test(req.headers["content-type"] ?? "")) return this.json(res, 415, { erreur: "JSON attendu" });
@@ -252,6 +284,24 @@ export class MobileServer {
     } catch {
       this.fin(res, 404, "introuvable");
     }
+  }
+
+  private lireOctets(req: IncomingMessage): Promise<Buffer> {
+    return new Promise((resolve, reject) => {
+      const morceaux: Buffer[] = [];
+      let total = 0;
+      req.on("data", (c: Buffer) => {
+        total += c.length;
+        if (total > MAX_AUDIO) {
+          reject(new Error("trop gros"));
+          req.destroy();
+          return;
+        }
+        morceaux.push(c);
+      });
+      req.on("end", () => resolve(Buffer.concat(morceaux)));
+      req.on("error", reject);
+    });
   }
 
   private lire(req: IncomingMessage): Promise<string> {

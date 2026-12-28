@@ -871,6 +871,7 @@ async function refreshMobile(): Promise<void> {
     dossier: path.join(__dirname, "mobile"),
     version: app.getVersion(),
     push: { cle: () => pushService.cle(), abonner: (s) => pushService.abonner(s), desabonner: (e) => pushService.desabonner(e) },
+    transcrire: transcrireVocal,
     invoke: async (canal, payload) => {
       const h = ipcHandlers.get(canal);
       if (!h) throw new Error("Canal inconnu.");

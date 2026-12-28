@@ -148,3 +148,62 @@ describe("jarvis mobile : serveur", () => {
     expect((await court.start()).ok).toBe(false);
   });
 });
+
+describe("jarvis mobile : voix depuis le téléphone", () => {
+  let serveur: MobileServer | undefined;
+  afterEach(() => serveur?.stop());
+  const cookie = `jv=${sessionCookie(TOKEN)}`;
+
+  async function demarre(transcrire?: (a: Buffer) => Promise<string | undefined>) {
+    const dossier = mkdtempSync(path.join(tmpdir(), "mobile-"));
+    writeFileSync(path.join(dossier, "mobile.html"), "<html></html>");
+    const [pc, pm] = [await libre(), await libre()];
+    const questions: Array<[string, Niveau]> = [];
+    serveur = new MobileServer({
+      token: TOKEN,
+      ecoutes: [{ host: "127.0.0.1", port: pc, niveau: "chiffre" }, { host: "127.0.0.1", port: pm, niveau: "maison" }],
+      dossier,
+      invoke: async () => null,
+      demander: async (t, n) => (questions.push([t, n]), `réponse à ${t}`),
+      ...(transcrire ? { transcrire } : {}),
+    });
+    await serveur.start();
+    return { chiffre: `http://127.0.0.1:${pc}`, maison: `http://127.0.0.1:${pm}`, questions };
+  }
+  const envoie = (base: string, corps: Buffer, over: { type?: string; cookie?: string | null; origin?: string } = {}) =>
+    fetch(`${base}/api/voix`, { method: "POST", headers: { "content-type": over.type ?? "audio/mp4", ...(over.cookie === null ? {} : { cookie: over.cookie ?? cookie }), ...(over.origin ? { origin: over.origin } : {}) }, body: new Uint8Array(corps) });
+  const audio = Buffer.alloc(4000, 1);
+
+  it("transcrit l'enregistrement puis pose la question au cerveau", async () => {
+    const recu: number[] = [];
+    const s = await demarre(async (a) => (recu.push(a.length), "allume le salon"));
+    const r = await envoie(s.chiffre, audio);
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ ok: true, transcription: "allume le salon", reponse: "réponse à allume le salon" });
+    expect(recu).toEqual([4000]);
+    expect(s.questions).toEqual([["allume le salon", "chiffre"]]);
+  });
+
+  it("sur le réseau de la maison, la voix ne donne que le droit de poser des questions", async () => {
+    const s = await demarre(async () => "ouvre le portail");
+    await envoie(s.maison, audio);
+    expect(s.questions).toEqual([["ouvre le portail", "maison"]]);
+  });
+
+  it("refuse sans accès, hors audio, depuis un autre site, trop court, ou sans rien compris", async () => {
+    const s = await demarre(async (a) => (a.length === 4001 ? undefined : "bonjour"));
+    expect((await envoie(s.chiffre, audio, { cookie: null })).status).toBe(401);
+    expect((await envoie(s.chiffre, audio, { type: "application/json" })).status).toBe(415);
+    expect((await envoie(s.chiffre, audio, { origin: "http://pirate.example" })).status).toBe(403);
+    expect((await envoie(s.chiffre, Buffer.alloc(100))).status).toBe(422);
+    expect((await envoie(s.chiffre, Buffer.alloc(4001, 1))).status).toBe(422);
+    expect(s.questions).toEqual([]);
+  });
+
+  it("refuse un enregistrement trop gros et signale la fonction absente", async () => {
+    const s = await demarre(async () => "ok");
+    expect((await envoie(s.chiffre, Buffer.alloc(8_100_000, 1)).catch(() => ({ status: 413 }))).status).toBe(413);
+    const sans = await demarre();
+    expect((await envoie(sans.chiffre, audio)).status).toBe(501);
+  });
+});

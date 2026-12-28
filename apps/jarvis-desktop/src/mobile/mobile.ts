@@ -27,6 +27,19 @@ async function poster(chemin: string, corps: unknown, delaiMs = 0): Promise<any>
   if (!r.ok) throw new Error(j.erreur ?? `Erreur ${r.status}`);
   return j;
 }
+/** Envoie un enregistrement du micro ; Jarvis le transcrit sur le PC puis répond. */
+async function posterAudio(blob: Blob): Promise<{ transcription: string; reponse: string }> {
+  let r: Response;
+  try {
+    r = await fetch("/api/voix", { method: "POST", credentials: "same-origin", headers: { "content-type": blob.type || "audio/mp4" }, body: blob, signal: AbortSignal.timeout(170_000) });
+  } catch {
+    throw new Error("Le PC n'est pas joignable (allumé ? Tailscale actif ?).");
+  }
+  if (r.status === 401) throw new ErreurAuth("Accès perdu");
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.erreur ?? `Erreur ${r.status}`);
+  return { transcription: String(j.transcription ?? ""), reponse: String(j.reponse ?? "") };
+}
 const appel = async <T = any>(canal: string, payload?: unknown): Promise<T> => (await poster("/api/invoke", { canal, payload })).resultat as T;
 
 // ---------- Coque : en-tête, onglets ----------
@@ -98,10 +111,10 @@ async function vueDiscuter(): Promise<void> {
   let historique = lireHistorique();
   let lire = localStorage.getItem("jv-lire") === "1";
   const dessin = () => {
-    vue.innerHTML = `<div class="chat">${historique.length ? historique.map((m) => `<div class="msg ${m.de}${m.err ? " err" : ""}">${esc(m.texte)}</div>`).join("") : `<p class="muted">Écris à Jarvis comme sur le PC. ${niveau === "maison" ? "Sur le Wi-Fi en clair, je réponds aux questions mais je n'agis pas." : "Je peux agir : maison, musique, mémoire…"}<br>Astuce : le micro du clavier de l'iPhone te permet de dicter.</p>`}</div>`;
+    vue.innerHTML = `<div class="chat">${historique.length ? historique.map((m) => `<div class="msg ${m.de}${m.err ? " err" : ""}">${esc(m.texte)}</div>`).join("") : `<p class="muted">Écris à Jarvis comme sur le PC. ${niveau === "maison" ? "Sur le Wi-Fi en clair, je réponds aux questions mais je n'agis pas." : "Je peux agir : maison, musique, mémoire…"}<br>Touche 🎤 pour me parler (connexion chiffrée en https), ou utilise le micro du clavier pour dicter.</p>`}</div>`;
     vue.scrollTop = vue.scrollHeight;
   };
-  zone.innerHTML = `<div class="compose"><button class="b" id="lire" title="Lire les réponses à voix haute">${lire ? "🔊" : "🔇"}</button><textarea id="saisie" rows="1" placeholder="Écris à Jarvis…" enterkeyhint="send"></textarea><button class="b primary" id="envoi">➤</button></div>`;
+  zone.innerHTML = `<div class="compose"><button class="b" id="lire" title="Lire les réponses à voix haute">${lire ? "🔊" : "🔇"}</button><button class="b" id="micro" title="Parler à Jarvis">🎤</button><textarea id="saisie" rows="1" placeholder="Écris à Jarvis…" enterkeyhint="send"></textarea><button class="b primary" id="envoi">➤</button></div>`;
   const saisie = zone.querySelector<HTMLTextAreaElement>("#saisie")!;
   const envoi = zone.querySelector<HTMLButtonElement>("#envoi")!;
   zone.querySelector<HTMLButtonElement>("#lire")!.onclick = (ev) => {
@@ -113,6 +126,68 @@ async function vueDiscuter(): Promise<void> {
     saisie.style.height = "auto";
     saisie.style.height = `${Math.min(120, saisie.scrollHeight)}px`;
   };
+  // Micro : un appui pour parler, un second pour envoyer (Jarvis transcrit sur le PC).
+  const micro = zone.querySelector<HTMLButtonElement>("#micro")!;
+  let enregistreur: MediaRecorder | undefined;
+  let flux: MediaStream | undefined;
+  let minuteur: number | undefined;
+  const arreter = () => {
+    if (minuteur) clearTimeout(minuteur);
+    if (enregistreur && enregistreur.state !== "inactive") enregistreur.stop();
+  };
+  const messageVocal = async (blob: Blob) => {
+    historique.push({ de: "moi", texte: "🎤 …" });
+    historique.push({ de: "jarvis", texte: "…" });
+    dessin();
+    try {
+      const r = await posterAudio(blob);
+      historique[historique.length - 2] = { de: "moi", texte: `🎤 ${r.transcription}` };
+      historique[historique.length - 1] = { de: "jarvis", texte: r.reponse || "C'est fait." };
+      if (lire && "speechSynthesis" in window) {
+        const u = new SpeechSynthesisUtterance(r.reponse);
+        u.lang = "fr-FR";
+        speechSynthesis.cancel();
+        speechSynthesis.speak(u);
+      }
+    } catch (e) {
+      historique[historique.length - 2] = { de: "moi", texte: "🎤 (message vocal)" };
+      historique[historique.length - 1] = { de: "jarvis", texte: e instanceof ErreurAuth ? "Accès perdu : rouvre le lien d'appairage envoyé par Jarvis." : e instanceof Error ? e.message : String(e), err: true };
+    }
+    ecrireHistorique(historique);
+    envoi.disabled = false;
+    micro.disabled = false;
+    dessin();
+  };
+  micro.onclick = async () => {
+    if (enregistreur && enregistreur.state === "recording") return arreter();
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      historique.push({ de: "jarvis", texte: "Le micro demande la connexion chiffrée : active HTTPS (Réglages de Jarvis → Jarvis Mobile → Notifications/HTTPS Tailscale) et rouvre Jarvis par l'adresse en https. En attendant, utilise le micro du clavier pour dicter.", err: true });
+      return dessin();
+    }
+    try {
+      flux = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    } catch {
+      historique.push({ de: "jarvis", texte: "Micro refusé : autorise-le dans les réglages du navigateur pour ce site, puis réessaie.", err: true });
+      return dessin();
+    }
+    const type = ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg;codecs=opus"].find((t) => MediaRecorder.isTypeSupported(t));
+    const morceaux: Blob[] = [];
+    enregistreur = type ? new MediaRecorder(flux, { mimeType: type }) : new MediaRecorder(flux);
+    enregistreur.ondataavailable = (e) => e.data.size && morceaux.push(e.data);
+    enregistreur.onstop = () => {
+      flux?.getTracks().forEach((t) => t.stop());
+      micro.classList.remove("primary");
+      micro.textContent = "🎤";
+      envoi.disabled = true;
+      micro.disabled = true;
+      void messageVocal(new Blob(morceaux, { type: enregistreur?.mimeType || type || "audio/mp4" }));
+    };
+    enregistreur.start();
+    micro.classList.add("primary");
+    micro.textContent = "⏹";
+    minuteur = window.setTimeout(arreter, 60_000);
+  };
+
   const envoyer = async () => {
     const texte = saisie.value.trim();
     if (!texte || envoi.disabled) return;
